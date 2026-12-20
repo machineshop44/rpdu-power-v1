@@ -36,7 +36,7 @@
   }
 
   function safeImage(url) {
-    return typeof url === "string" && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(url) ? url : "";
+    return E.safeImageUrl(url);
   }
 
   function numberOrNull(value) {
@@ -84,13 +84,7 @@
   }
 
   function hydrate(raw) {
-    const next = E.emptyState();
-    if (!raw || typeof raw !== "object") return next;
-    next.assets = Array.isArray(raw.assets) ? raw.assets : [];
-    next.links = Array.isArray(raw.links) ? raw.links : [];
-    next.readings = Array.isArray(raw.readings) ? raw.readings : [];
-    next.rooms = Array.isArray(raw.rooms) ? raw.rooms : [];
-    return next;
+    return E.sanitizeState(raw, { strict: false }).state;
   }
 
   function openDb() {
@@ -194,13 +188,13 @@
   }
 
   function optionList(id, values) {
-    return '<datalist id="' + id + '">' + values.map(function (name) {
+    return '<datalist id="' + esc(id) + '">' + values.map(function (name) {
       return '<option value="' + esc(name) + '">';
     }).join("") + "</datalist>";
   }
 
   function voltChip(value, current) {
-    return '<button type="button" class="chip" data-volt="' + value + '" aria-pressed="' + (String(current) === String(value) ? "true" : "false") + '">' + value + " V</button>";
+    return '<button type="button" class="chip" data-volt="' + Number(value) + '" aria-pressed="' + (String(current) === String(value) ? "true" : "false") + '">' + Number(value) + " V</button>";
   }
 
   function cabinetForm() {
@@ -245,7 +239,8 @@
   }
 
   function feedChip(feed, current) {
-    return '<button type="button" class="chip" data-feed="' + feed + '" aria-pressed="' + (feed === current ? "true" : "false") + '">rPDU ' + feed + "</button>";
+    const side = feed === "B" ? "B" : "A";
+    return '<button type="button" class="chip" data-feed="' + side + '" aria-pressed="' + (feed === current ? "true" : "false") + '">rPDU ' + side + "</button>";
   }
 
   function renderCabinet() {
@@ -271,13 +266,13 @@
             '<label class="field">rPDU breaker 1<input id="amp-1" inputmode="decimal" value="' + esc(form.amps[0] || "") + '"></label>' +
             '<label class="field">rPDU breaker 2<input id="amp-2" inputmode="decimal" value="' + esc(form.amps[1] || "") + '"></label>' +
             '<label class="field">rPDU breaker 3<input id="amp-3" inputmode="decimal" value="' + esc(form.amps[2] || "") + '"></label>' +
-            '<label class="field span-2">Note<textarea id="cabinet-note" style="min-height:72px">' + esc(form.note) + "</textarea></label>" +
+            '<label class="field span-2">Note<textarea id="cabinet-note" class="note-box">' + esc(form.note) + "</textarea></label>" +
           "</div>" +
           optionList("site-list", namesFor("site")) +
           optionList("room-list", E.choicesFor(state, "room", form.site, "")) +
           optionList("cabinet-list", E.choicesFor(state, "cabinet", form.site, form.room)) +
           optionList("pdu-list", namesFor("pdu")) +
-          '<div class="photo-box" style="margin-top:12px">' +
+          '<div class="photo-box photo-gap">' +
             '<strong>Breaker photo</strong>' +
             '<p class="meta">Take photo opens the camera and reads the breaker amps into the three boxes. Live scan does the same while the camera stays open. Check the numbers, then save.</p>' +
             '<video id="camera" class="viewfinder" autoplay playsinline muted hidden></video>' +
@@ -1004,7 +999,7 @@
     list.innerHTML = tree.map(function (site) {
       return '<section class="group"><div class="group-title">' + esc(site.site) + "</div>" +
         site.rooms.map(function (room) {
-          return '<div class="meta" style="margin-top:10px">' + esc(room.room) + "</div>" +
+          return '<div class="meta room-title">' + esc(room.room) + "</div>" +
             room.cabinets.map(function (item) {
               const amps = (item.breakers || []).map(function (breaker) { return E.formatQty(breaker.amps, 2) + " A"; }).join(" · ");
               const scale = item.kilowatts === null || item.kilowatts === undefined ? null : E.thresholdFromKilowatts(item.kilowatts);
@@ -1013,7 +1008,7 @@
               const placeBits = [amps, item.volts ? item.volts + " V" : "", item.pdu || "", item.circuits || "", item.recordedAt ? when(item.recordedAt) : ""].filter(Boolean);
               const deleteLabel = pendingDeleteId === item.id ? "Confirm delete" : "Delete";
               return '<article class="item"><div class="library-row"><button type="button" class="item-toggle" data-action="open-cabinet" data-id="' + esc(item.id || "") + '" data-site="' + esc(item.site || site.site) + '" data-room="' + esc(item.room || room.room) + '" data-cabinet="' + esc(item.cabinet || "") + '" data-rpdu="' + esc(item.rpduName || "") + '">' +
-                '<span><span class="item-name">' + esc(item.label || item.cabinet) + '</span><span class="meta" style="display:block">' + esc(placeBits.join(" · ")) + "</span>" +
+                '<span><span class="item-name">' + esc(item.label || item.cabinet) + '</span><span class="meta block">' + esc(placeBits.join(" · ")) + "</span>" +
                 gauge +
                 "</span>" +
                 '<span class="metric"><strong>' + esc(kw) + '</strong><span class="meta">' + (scale ? "80% of " + E.formatQty(item.kilowatts, 3) + " kW at PF 1.0" : "") + "</span></span></button>" +
@@ -1033,7 +1028,7 @@
     const readings = state.readings.filter(function (reading) { return E.keyOf(reading.rpduName) === E.keyOf(asset.assetName); })
       .sort(function (a, b) { return a.recordedAt < b.recordedAt ? 1 : -1; });
     return '<article class="item"><button type="button" class="item-toggle" data-action="toggle" data-name="' + esc(asset.assetName) + '">' +
-      '<span><span class="item-name">' + esc(asset.assetName) + '</span><span class="meta" style="display:block">' + esc(place || "No cabinet or room PDU yet") + "</span></span>" +
+      '<span><span class="item-name">' + esc(asset.assetName) + '</span><span class="meta block">' + esc(place || "No cabinet or room PDU yet") + "</span></span>" +
       '<span class="metric"><strong>' + esc(latest) + "</strong><span class=\"meta\">" + esc(countLabel(row.deviceCount, "device")) + "</span></span></button>" +
       (open ? detailHtml(asset, row, readings) : "") +
       "</article>";
@@ -1053,7 +1048,7 @@
         readings.map(function (reading) {
           const photo = safeImage(reading.photoDataUrl);
           return "<tr><td>" + esc(when(reading.recordedAt)) + "</td><td>" + esc(reading.volts + " V, " + reading.amps + " A " + E.supplyLabel(reading.supply)) +
-            (photo ? '<br><img class="preview" alt="Breaker photo" src="' + photo + '">' : "") +
+            (photo ? '<br><img class="preview" alt="Breaker photo" src="' + esc(photo) + '">' : "") +
             "</td><td>" + E.formatQty(reading.kilowatts, 3) + "</td><td>" + (reading.kva === null ? "—" : E.formatQty(reading.kva, 3)) +
             '</td><td><button type="button" class="btn btn-ghost btn-small" data-action="delete-reading" data-id="' + esc(reading.id) + '">Delete</button></td></tr>';
         }).join("") + "</tbody></table></div>" : '<p class="meta">No breaker reading saved yet.</p>') +
@@ -1093,7 +1088,7 @@
         pdu: source.pdu || "",
         circuits: source.circuits || "",
       };
-      pendingPhoto = source.photoDataUrl || "";
+      pendingPhoto = safeImage(source.photoDataUrl);
       if ((location.hash || "").replace("#", "") === "cabinet") show("cabinet");
       else location.hash = "#cabinet";
       return;
@@ -1227,7 +1222,7 @@
       "<h2>" + esc(report.name) + "</h2>" +
       (upstream ? '<p class="meta">Upstream: ' + upstream + "</p>" : "") +
       (latest ? '<p class="meta">Latest breaker reading: ' + E.formatQty(latest.kilowatts, 3) + " kW · " + esc(latest.volts + " V, " + latest.amps + " A") + "</p>" : "") +
-      '<p><strong>' + report.devices.length + "</strong> devices on this path. <strong>" + report.singleCord + "</strong> have no other feed.</p>" +
+      '<p><strong>' + report.devices.length + "</strong> devices on this path. <strong>" + Number(report.singleCord) + "</strong> have no other feed.</p>" +
       '<div class="actions"><button type="button" class="btn btn-primary" data-action="download-impact">Download impact list</button>' +
       '<button type="button" class="btn btn-ghost" data-action="print-impact">Print list</button></div>' +
       equipment +
@@ -1264,7 +1259,7 @@
         optionList("import-site-list", namesFor("site")) +
         optionList("import-room-list", namesFor("room")) +
         '<p class="meta">Cabinet sheet columns: Cabinet, Breaker 1, Breaker 2, Breaker 3, Volts. Volts can be 120 or 208. For BDM, paste Asset to Asset, then Breaker to Asset.</p>' +
-        '<div class="stats"><span class="stat">' + counts.rpdu + ' rPDUs</span><span class="stat">' + counts.pdu + ' room PDUs</span><span class="stat">' + counts.device + ' devices</span><span class="stat">' + state.readings.length + " readings</span></div>" +
+        '<div class="stats"><span class="stat">' + Number(counts.rpdu) + ' rPDUs</span><span class="stat">' + Number(counts.pdu) + ' room PDUs</span><span class="stat">' + Number(counts.device) + ' devices</span><span class="stat">' + state.readings.length + " readings</span></div>" +
         '<div id="import-banner"></div>' +
         '<textarea id="sheet" placeholder="Paste the sheet here"></textarea>' +
         '<div class="actions"><button type="button" class="btn btn-primary" id="add-sheet">Add this sheet</button>' +
@@ -1272,47 +1267,26 @@
         '<label class="btn btn-ghost">Reading file<input id="reading-file" type="file" accept="application/json,.json" hidden></label></div>' +
         '<h2>Keep a copy</h2>' +
         '<p class="meta">The library stays in this browser. On a phone, download a reading file and email it to the work PC. Open rPDU Power v1.html there and import the file. A full backup is the whole library.</p>' +
+        '<p class="meta">Privacy: everything is stored in this browser on this device as plain, unencrypted data. Anyone who can open this browser profile can read it. Nothing is sent anywhere. Downloaded backups and reading files are plain text too, so keep them where your other work files live.</p>' +
         '<div class="actions"><button type="button" class="btn btn-ghost" id="backup">Download backup</button>' +
         '<button type="button" class="btn btn-ghost" id="download-all-readings">Download all readings</button>' +
         '<label class="btn btn-ghost">Restore backup<input id="restore" type="file" accept="application/json,.json" hidden></label>' +
-        '<button type="button" class="btn btn-danger" id="erase">' + (eraseArmed ? "Delete the library in this browser" : "Erase this browser's copy") + "</button></div>" +
-        (eraseArmed ? '<p class="meta">The Excel workbook and any emailed reading files are left as they are. This only clears the copy in this browser.</p>' : "") +
+        '<button type="button" class="btn btn-danger" id="erase">' + (eraseArmed ? "Confirm: forget all data" : "Forget all data in this browser") + "</button></div>" +
+        (eraseArmed ? '<p class="meta">This clears the library, the saved site, room, and voltage, and every stored photo from this browser. Backups and files you already downloaded are left as they are. Press the button again to confirm.</p>' : "") +
       "</section>";
     document.querySelector("#add-sheet").addEventListener("click", function () {
       takeSheet(document.querySelector("#sheet").value);
     });
     document.querySelector("#csv-file").addEventListener("change", function (event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function () { takeSheet(String(reader.result)); };
-      reader.readAsText(file);
+      readChosenFile(event, E.LIMITS.textBytes, "10 MB", takeSheet);
     });
     document.querySelector("#reading-file").addEventListener("change", function (event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function () { takeReadingFile(String(reader.result)); };
-      reader.readAsText(file);
+      readChosenFile(event, E.LIMITS.jsonBytes, "25 MB", takeReadingFile);
     });
     document.querySelector("#download-all-readings").addEventListener("click", function () {
       const packet = E.readingFile(state.readings);
       download("rpdu-power-readings.json", JSON.stringify(packet, null, 2), "application/json");
       document.querySelector("#import-banner").innerHTML = banner("ok", "Reading file downloaded. Email it, then import it on the work PC.");
-    });
-        '<label class="btn btn-ghost">Restore backup<input id="restore" type="file" accept="application/json,.json" hidden></label>' +
-        '<button type="button" class="btn btn-danger" id="erase">' + (eraseArmed ? "Delete the library in this browser" : "Erase this browser's copy") + "</button></div>" +
-        (eraseArmed ? '<p class="meta">The Excel workbook is left as it is. This only clears the copy in this browser.</p>' : "") +
-      "</section>";
-    document.querySelector("#add-sheet").addEventListener("click", function () {
-      takeSheet(document.querySelector("#sheet").value);
-    });
-    document.querySelector("#csv-file").addEventListener("change", function (event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function () { takeSheet(String(reader.result)); };
-      reader.readAsText(file);
     });
     document.querySelector("#backup").addEventListener("click", function () {
       download("rpdu-power-v1-backup.json", JSON.stringify({
@@ -1326,22 +1300,18 @@
       }, null, 2), "application/json");
     });
     document.querySelector("#restore").addEventListener("change", function (event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function () {
-        try {
-          const raw = JSON.parse(String(reader.result));
-          state = hydrate(raw);
-          eraseArmed = false;
-          persist();
-          renderImport();
-          document.querySelector("#import-banner").innerHTML = banner("ok", "Backup restored.");
-        } catch (error) {
-          document.querySelector("#import-banner").innerHTML = banner("bad", "That file is not an rPDU Power backup.");
+      readChosenFile(event, E.LIMITS.jsonBytes, "25 MB", function (text) {
+        const result = E.parseBackup(text);
+        if (!result.ok) {
+          document.querySelector("#import-banner").innerHTML = banner("bad", result.message);
+          return;
         }
-      };
-      reader.readAsText(file);
+        state = result.state;
+        eraseArmed = false;
+        persist();
+        renderImport();
+        document.querySelector("#import-banner").innerHTML = banner("ok", result.message);
+      });
     });
     document.querySelector("#erase").addEventListener("click", function () {
       if (!eraseArmed) {
@@ -1349,10 +1319,62 @@
         renderImport();
         return;
       }
-      state = E.emptyState();
-      eraseArmed = false;
-      persist();
+      forgetAll();
+    });
+  }
+
+  function readChosenFile(event, limit, limitText, handler) {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    if (!file) return;
+    input.value = "";
+    if (file.size > limit) {
+      document.querySelector("#import-banner").innerHTML = banner("bad", "That file is larger than " + limitText + ". Nothing was read.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = function () {
+      document.querySelector("#import-banner").innerHTML = banner("bad", "That file could not be read.");
+    };
+    reader.onload = function () { handler(String(reader.result)); };
+    reader.readAsText(file);
+  }
+
+  function clearStoredCopies() {
+    try { localStorage.removeItem("rpdu-power-v1"); } catch (ignored) { /* storage may be blocked */ }
+    try { localStorage.removeItem("rpdu-power-v1-defaults"); } catch (ignored) { /* storage may be blocked */ }
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").clear();
+        tx.oncomplete = function () { db.close(); resolve(); };
+        tx.onerror = function () { db.close(); reject(tx.error); };
+      });
+    });
+  }
+
+  function forgetAll() {
+    stopCamera();
+    state = E.emptyState();
+    eraseArmed = false;
+    cabinetDraft = null;
+    pendingPhoto = "";
+    ampsBeforeShot = null;
+    importPlace = { site: "", room: "" };
+    libraryQuery = "";
+    pendingDeleteId = "";
+    openName = "";
+    queuedPick = "";
+    persistChain = persistChain.then(clearStoredCopies, clearStoredCopies).then(function () {
+      setStatus("All data in this browser was erased");
+      renderStatus();
       renderImport();
+      const box = document.querySelector("#import-banner");
+      if (box) box.innerHTML = banner("ok", "All data in this browser was erased.");
+    }).catch(function () {
+      renderImport();
+      const box = document.querySelector("#import-banner");
+      if (box) box.innerHTML = banner("bad", "Some stored data could not be cleared. Close other tabs of this page and try again.");
     });
   }
 

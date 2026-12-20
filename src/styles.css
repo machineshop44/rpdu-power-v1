@@ -173,6 +173,10 @@ textarea { min-height: 160px; resize: vertical; }
 .metric strong { display: block; font-size: 18px; }
 .detail { padding: 0 14px 14px; border-top: 1px solid var(--line); }
 .meta { color: var(--muted); font-size: 13px; }
+.meta.block { display: block; }
+.room-title { margin-top: 10px; }
+.photo-gap { margin-top: 12px; }
+textarea.note-box { min-height: 72px; }
 .table-wrap { overflow-x: auto; }
 table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.data th, table.data td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }

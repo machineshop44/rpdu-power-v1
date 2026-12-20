@@ -7,7 +7,7 @@ const engine = require("../src/lib/engine.js");
 
 test("version is the single source of truth", function () {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
-  assert.equal(version.SEMVER, "1.3.0");
+  assert.equal(version.SEMVER, "1.3.1");
   assert.equal(version.VERSION_LABEL, "v1");
   assert.equal(version.DISPLAY_NAME, "rPDU Power v1");
   assert.equal(pkg.version, version.SEMVER);

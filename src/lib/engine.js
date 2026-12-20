@@ -224,8 +224,21 @@
     return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   }
 
+  const LIMITS = {
+    textBytes: 10 * 1024 * 1024,
+    jsonBytes: 25 * 1024 * 1024,
+    maxImportRows: 100000,
+    maxAssets: 50000,
+    maxLinks: 100000,
+    maxReadings: 20000,
+    maxRooms: 2000,
+    nameLength: 500,
+    photoLength: 2000000,
+  };
+
   function cleanName(value) {
-    return String(value || "").replace(/\s+/g, " ").trim();
+    const text = String(value || "").replace(/\s+/g, " ").trim();
+    return text.length > LIMITS.nameLength ? text.slice(0, LIMITS.nameLength).trim() : text;
   }
 
   function rpduNameFor(cabinet, feed) {
@@ -862,8 +875,14 @@
     if (!source) {
       return { state: state, summary: { ok: false, message: "Paste a sheet first." } };
     }
+    if (source.length > LIMITS.textBytes) {
+      return { state: state, summary: { ok: false, message: "That sheet is larger than 10 MB. Split it into smaller sheets." } };
+    }
     const delimiter = detectDelimiter(source);
     const table = parseDelimited(source, delimiter);
+    if (table.length > LIMITS.maxImportRows) {
+      return { state: state, summary: { ok: false, message: "That sheet has more than " + LIMITS.maxImportRows.toLocaleString("en-US") + " rows. Split it into smaller sheets." } };
+    }
     const header = findHeader(table);
     if (!header) {
       return {
@@ -1027,6 +1046,9 @@
     next.assets = Array.from(bucket.values()).sort(function (a, b) {
       return naturalCompare(a.assetName, b.assetName);
     });
+    if (next.assets.length > LIMITS.maxAssets || next.links.length > LIMITS.maxLinks || next.readings.length > LIMITS.maxReadings) {
+      return { state: state, summary: { ok: false, message: "That sheet would make the library larger than this app is built for. Nothing was added." } };
+    }
     const summary = {
       ok: true,
       sheet: kind,
@@ -1477,7 +1499,10 @@
 
   function csvField(value) {
     if (value === null || value === undefined) return "";
-    const text = String(value);
+    let text = String(value);
+    // Excel runs a cell that starts with = + - @ (or a tab / carriage return) as a formula.
+    // Imported names are untrusted, so text cells get a leading apostrophe. Real numbers pass through.
+    if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) text = "'" + text;
     if (/[",\r\n]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
     return text;
   }
@@ -1539,15 +1564,24 @@
   function applyReadingFile(state, raw, place) {
     let parsed = raw;
     if (typeof raw === "string") {
+      if (raw.length > LIMITS.jsonBytes) {
+        return { state: state, summary: { ok: false, message: "That file is larger than 25 MB. Export fewer readings at a time." } };
+      }
       try { parsed = JSON.parse(raw); }
       catch (error) {
         return { state: state, summary: { ok: false, message: "That file is not a reading file." } };
       }
     }
-    const packet = parsed && parsed.kind === "readings" ? parsed : (parsed && parsed.readings ? parsed : null);
-    const rows = packet ? packet.readings : (parsed && (parsed.cabinet || parsed.rpduName || parsed.amps) ? [parsed] : null);
-    if (!rows) {
+    if (!isRecord(parsed)) {
       return { state: state, summary: { ok: false, message: "That file is not a reading file." } };
+    }
+    const packet = parsed.kind === "readings" ? parsed : (parsed.readings ? parsed : null);
+    const rows = packet ? packet.readings : (parsed.cabinet || parsed.rpduName || parsed.amps ? [parsed] : null);
+    if (!Array.isArray(rows)) {
+      return { state: state, summary: { ok: false, message: "That file is not a reading file." } };
+    }
+    if (rows.length > LIMITS.maxReadings) {
+      return { state: state, summary: { ok: false, message: "That file has more than " + LIMITS.maxReadings.toLocaleString("en-US") + " readings. Nothing was added." } };
     }
     const filedSite = place && cleanName(place.site);
     const filedRoom = place && cleanName(place.room);
@@ -1562,30 +1596,34 @@
     let duplicates = 0;
     let incomplete = 0;
     rows.forEach(function (row) {
-      const site = cleanName(row.site) || filedSite || "";
-      const room = cleanName(row.room) || filedRoom || "";
-      const cabinet = cleanName(row.cabinet);
-      const rpduName = cleanName(row.rpduName);
+      if (!isRecord(row)) {
+        incomplete++;
+        return;
+      }
+      const site = cleanName(textOf(row.site)) || filedSite || "";
+      const room = cleanName(textOf(row.room)) || filedRoom || "";
+      const cabinet = cleanName(textOf(row.cabinet));
+      const rpduName = cleanName(textOf(row.rpduName));
       if (!site || !room || (!cabinet && !rpduName)) {
         incomplete++;
         return;
       }
       const volts = Number(row.volts) === 120 ? 120 : 208;
       const slots = [0, 0, 0];
-      if (row.breakers && row.breakers.length) {
+      if (Array.isArray(row.breakers) && row.breakers.length) {
         row.breakers.forEach(function (breaker) {
-          if (breaker.n >= 1 && breaker.n <= 3) slots[breaker.n - 1] = Number(breaker.amps) || 0;
+          if (isRecord(breaker) && breaker.n >= 1 && breaker.n <= 3) slots[breaker.n - 1] = ampValue(breaker.amps);
         });
       } else {
-        const values = row.amps || [];
-        for (let i = 0; i < 3 && i < values.length; i++) slots[i] = Number(values[i]) || 0;
+        const values = Array.isArray(row.amps) ? row.amps : [];
+        for (let i = 0; i < 3 && i < values.length; i++) slots[i] = ampValue(values[i]);
       }
       const found = computeBreakers(volts, slots, 1);
       if (!found.breakers.length) {
         incomplete++;
         return;
       }
-      const recordedAt = row.recordedAt || new Date().toISOString();
+      const recordedAt = isoOrNow(row.recordedAt);
       const reading = {
         id: makeId(),
         recordedAt: recordedAt,
@@ -1593,15 +1631,15 @@
         room: room,
         cabinet: cabinet,
         rpduName: rpduName,
-        pdu: cleanName(row.pdu),
-        circuits: cleanName(row.circuits),
+        pdu: cleanName(textOf(row.pdu)),
+        circuits: cleanName(textOf(row.circuits)),
         volts: volts,
         breakers: found.breakers,
         watts: found.watts,
         kilowatts: found.kilowatts,
         kva: found.kva,
-        notes: cleanName(row.notes),
-        photoDataUrl: typeof row.photoDataUrl === "string" ? row.photoDataUrl : "",
+        notes: cleanName(textOf(row.notes)),
+        photoDataUrl: safeImageUrl(row.photoDataUrl),
       };
       const signature = readingSignature(reading);
       if (seen.has(signature)) {
@@ -1616,6 +1654,9 @@
     });
     if (!added && !duplicates) {
       return { state: state, summary: { ok: false, added: 0, duplicates: 0, incomplete: incomplete, message: "No cabinet readings were in that file." } };
+    }
+    if (next.readings.length > LIMITS.maxReadings || next.assets.length > LIMITS.maxAssets) {
+      return { state: state, summary: { ok: false, added: 0, duplicates: 0, incomplete: incomplete, message: "That file would make the library larger than this app is built for. Nothing was added." } };
     }
     return {
       state: next,
@@ -1648,6 +1689,217 @@
       notes: "",
       updatedAt: new Date().toISOString(),
     });
+  }
+
+  // ---- Input validation for backups, stored state, and imported files ----
+  const SAFE_IMAGE = /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/=]+$/i;
+  const KINDS = ["rpdu", "pdu", "power", "device", "other"];
+  const SUPPLIES = ["dc", "single", "three"];
+
+  function isRecord(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function textOf(value) {
+    return typeof value === "string" || (typeof value === "number" && Number.isFinite(value)) ? String(value) : "";
+  }
+
+  function numberOrNull(value) {
+    return typeof value === "number" && Number.isFinite(value) && Math.abs(value) < 1e9 ? value : null;
+  }
+
+  function ampValue(value) {
+    if (typeof value !== "number" && typeof value !== "string") return 0;
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 && n <= 1000 ? n : 0;
+  }
+
+  function isoOrEmpty(value) {
+    return typeof value === "string" && value.length <= 40 && !Number.isNaN(Date.parse(value)) ? value : "";
+  }
+
+  function isoOrNow(value) {
+    return isoOrEmpty(value) || new Date().toISOString();
+  }
+
+  function safeImageUrl(url) {
+    return typeof url === "string" && url.length <= LIMITS.photoLength && SAFE_IMAGE.test(url) ? url : "";
+  }
+
+  function idOf(value) {
+    const id = cleanName(textOf(value)).slice(0, 64);
+    return id || makeId();
+  }
+
+  function sanitizeAsset(raw) {
+    if (!isRecord(raw)) return null;
+    const assetName = cleanName(textOf(raw.assetName));
+    if (!assetName) return null;
+    const assetType = cleanName(textOf(raw.assetType));
+    return {
+      id: idOf(raw.id),
+      assetName: assetName,
+      assetNumber: cleanName(textOf(raw.assetNumber)),
+      assetType: assetType,
+      materialName: cleanName(textOf(raw.materialName)),
+      operationalStatus: cleanName(textOf(raw.operationalStatus)),
+      room: cleanName(textOf(raw.room)),
+      cabinet: cleanName(textOf(raw.cabinet)),
+      site: cleanName(textOf(raw.site)),
+      kind: KINDS.indexOf(raw.kind) !== -1 ? raw.kind : kindFromType(assetType),
+      notes: cleanName(textOf(raw.notes)),
+      updatedAt: isoOrEmpty(raw.updatedAt),
+    };
+  }
+
+  function sanitizeLink(raw) {
+    if (!isRecord(raw)) return null;
+    const consumerName = cleanName(textOf(raw.consumerName));
+    const supplierName = cleanName(textOf(raw.supplierName));
+    if (!consumerName || !supplierName) return null;
+    return {
+      id: idOf(raw.id),
+      consumerName: consumerName,
+      consumerType: cleanName(textOf(raw.consumerType)),
+      supplierName: supplierName,
+      supplierType: cleanName(textOf(raw.supplierType)),
+      plugPosition: cleanName(textOf(raw.plugPosition)),
+      supplierOutlet: cleanName(textOf(raw.supplierOutlet)),
+      connectionName: cleanName(textOf(raw.connectionName)),
+      breaker: cleanName(textOf(raw.breaker)),
+      panel: cleanName(textOf(raw.panel)),
+      maxKva: numberOrNull(raw.maxKva),
+      maxKw: numberOrNull(raw.maxKw),
+    };
+  }
+
+  function sanitizeBreaker(raw) {
+    if (!isRecord(raw)) return null;
+    const n = Number(raw.n);
+    const amps = ampValue(raw.amps);
+    if (!Number.isInteger(n) || n < 1 || n > 3 || !amps) return null;
+    return {
+      n: n,
+      amps: amps,
+      watts: numberOrNull(raw.watts),
+      kilowatts: numberOrNull(raw.kilowatts),
+      kva: numberOrNull(raw.kva),
+      continuousWatts: numberOrNull(raw.continuousWatts),
+      continuousKilowatts: numberOrNull(raw.continuousKilowatts),
+      continuousKva: numberOrNull(raw.continuousKva),
+    };
+  }
+
+  function sanitizeReading(raw) {
+    if (!isRecord(raw)) return null;
+    const cabinet = cleanName(textOf(raw.cabinet));
+    const rpduName = cleanName(textOf(raw.rpduName));
+    if (!cabinet && !rpduName) return null;
+    const volts = numberOrNull(raw.volts);
+    const reading = {
+      id: idOf(raw.id),
+      recordedAt: isoOrEmpty(raw.recordedAt),
+      site: cleanName(textOf(raw.site)),
+      room: cleanName(textOf(raw.room)),
+      cabinet: cabinet,
+      rpduName: rpduName,
+      pdu: cleanName(textOf(raw.pdu)),
+      circuits: cleanName(textOf(raw.circuits)),
+      volts: volts !== null && volts > 0 && volts <= 1000 ? volts : 208,
+      watts: numberOrNull(raw.watts),
+      kilowatts: numberOrNull(raw.kilowatts),
+      kva: numberOrNull(raw.kva),
+      notes: cleanName(textOf(raw.notes)),
+      photoDataUrl: safeImageUrl(raw.photoDataUrl),
+    };
+    if (Array.isArray(raw.breakers)) {
+      reading.breakers = raw.breakers.map(sanitizeBreaker).filter(Boolean).slice(0, 3);
+    }
+    if (!reading.breakers || !reading.breakers.length) {
+      // Readings saved by older versions kept one amp value for the whole unit.
+      reading.breakers = [];
+      reading.amps = ampValue(raw.amps) || null;
+      reading.supply = SUPPLIES.indexOf(raw.supply) !== -1 ? raw.supply : "";
+      reading.powerFactor = numberOrNull(raw.powerFactor);
+    }
+    return reading;
+  }
+
+  function sanitizeRoom(raw) {
+    if (!isRecord(raw)) return null;
+    const name = cleanName(textOf(raw.name));
+    if (!name) return null;
+    return { name: name, imageDataUrl: safeImageUrl(raw.imageDataUrl) };
+  }
+
+  function sanitizeList(raw, cleaner, max, strict, label, problems) {
+    if (raw === undefined || raw === null) return { items: [], dropped: 0 };
+    if (!Array.isArray(raw)) {
+      problems.push(label + " must be a list.");
+      return { items: [], dropped: 0 };
+    }
+    if (raw.length > max) {
+      if (strict) {
+        problems.push("The file has more than " + max.toLocaleString("en-US") + " " + label + ".");
+        return { items: [], dropped: 0 };
+      }
+    }
+    const items = [];
+    let dropped = 0;
+    const slice = raw.length > max ? raw.slice(0, max) : raw;
+    slice.forEach(function (entry) {
+      const clean = cleaner(entry);
+      if (clean) items.push(clean);
+      else dropped++;
+    });
+    return { items: items, dropped: dropped + (raw.length - slice.length) };
+  }
+
+  // Rebuilds a library from untrusted JSON. Only known fields survive, every value is checked
+  // for type and length, and entries that cannot be used are dropped and counted.
+  function sanitizeState(raw, options) {
+    const strict = !!(options && options.strict);
+    const problems = [];
+    const state = emptyState();
+    let dropped = 0;
+    if (!isRecord(raw)) return { state: state, dropped: 0, problems: strict ? ["The file is not an rPDU Power library."] : [] };
+    const parts = [
+      ["assets", sanitizeAsset, LIMITS.maxAssets, "assets"],
+      ["links", sanitizeLink, LIMITS.maxLinks, "connections"],
+      ["readings", sanitizeReading, LIMITS.maxReadings, "readings"],
+      ["rooms", sanitizeRoom, LIMITS.maxRooms, "rooms"],
+    ];
+    parts.forEach(function (part) {
+      const result = sanitizeList(raw[part[0]], part[1], part[2], strict, part[3], problems);
+      state[part[0]] = result.items;
+      dropped += result.dropped;
+    });
+    return { state: state, dropped: dropped, problems: problems };
+  }
+
+  function parseBackup(text) {
+    const fail = function (message) { return { ok: false, message: message, state: null, dropped: 0 }; };
+    if (typeof text !== "string" || !text.trim()) return fail("That file is empty.");
+    if (text.length > LIMITS.jsonBytes) return fail("That backup is larger than 25 MB.");
+    let raw;
+    try { raw = JSON.parse(text); }
+    catch (error) { return fail("That file is not an rPDU Power backup."); }
+    if (!isRecord(raw)) return fail("That file is not an rPDU Power backup.");
+    const keys = ["assets", "links", "readings", "rooms"];
+    const present = keys.filter(function (key) { return raw[key] !== undefined; });
+    if (!present.length || present.some(function (key) { return !Array.isArray(raw[key]); })) {
+      return fail("That file is not an rPDU Power backup.");
+    }
+    const result = sanitizeState(raw, { strict: true });
+    if (result.problems.length) return fail(result.problems[0]);
+    const kept = result.state.assets.length + result.state.links.length + result.state.readings.length + result.state.rooms.length;
+    if (result.dropped > 0 && kept === 0) return fail("Nothing in that file could be used as library data.");
+    return {
+      ok: true,
+      state: result.state,
+      dropped: result.dropped,
+      message: "Backup restored." + (result.dropped ? " " + result.dropped + " incomplete entries were skipped." : ""),
+    };
   }
 
   function toCsv(rows) {
@@ -1719,6 +1971,11 @@
     ampSampleImage: ampSampleImage,
     readingFile: readingFile,
     applyReadingFile: applyReadingFile,
+    LIMITS: LIMITS,
+    safeImageUrl: safeImageUrl,
+    sanitizeState: sanitizeState,
+    parseBackup: parseBackup,
+    csvField: csvField,
     FIELD_VOLTS: FIELD_VOLTS,
     counts: counts,
     searchAssets: searchAssets,

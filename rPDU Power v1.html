@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9niLMHeoBSBExdOirJLrgy9JJHfQJ0SpGdxC66ukFSI='; style-src 'sha256-M/yU7fYHeTZ1JkI1EVsPaJIaa/sFjJ9JBg8xHpdzdkE='; img-src data: blob:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>rPDU Power v1</title>
   <style>
@@ -180,6 +181,10 @@ textarea { min-height: 160px; resize: vertical; }
 .metric strong { display: block; font-size: 18px; }
 .detail { padding: 0 14px 14px; border-top: 1px solid var(--line); }
 .meta { color: var(--muted); font-size: 13px; }
+.meta.block { display: block; }
+.room-title { margin-top: 10px; }
+.photo-gap { margin-top: 12px; }
+textarea.note-box { min-height: 72px; }
 .table-wrap { overflow-x: auto; }
 table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.data th, table.data td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -243,7 +248,7 @@ footer {
   </header>
   <main id="app">Loading rPDU Power…</main>
   <footer>
-    <span><span data-display>rPDU Power v1</span> · <span data-semver>1.3.0</span></span>
+    <span><span data-display>rPDU Power v1</span> · <span data-semver>1.3.1</span></span>
     <span>Stored in this browser</span>
   </footer>
   <script>
@@ -254,7 +259,7 @@ footer {
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const APP_NAME = "rPDU Power";
   const VERSION_LABEL = "v1";
-  const SEMVER = "1.3.0";
+  const SEMVER = "1.3.1";
   return {
     APP_NAME: APP_NAME,
     VERSION_LABEL: VERSION_LABEL,
@@ -489,8 +494,21 @@ footer {
     return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   }
 
+  const LIMITS = {
+    textBytes: 10 * 1024 * 1024,
+    jsonBytes: 25 * 1024 * 1024,
+    maxImportRows: 100000,
+    maxAssets: 50000,
+    maxLinks: 100000,
+    maxReadings: 20000,
+    maxRooms: 2000,
+    nameLength: 500,
+    photoLength: 2000000,
+  };
+
   function cleanName(value) {
-    return String(value || "").replace(/\s+/g, " ").trim();
+    const text = String(value || "").replace(/\s+/g, " ").trim();
+    return text.length > LIMITS.nameLength ? text.slice(0, LIMITS.nameLength).trim() : text;
   }
 
   function rpduNameFor(cabinet, feed) {
@@ -1127,8 +1145,14 @@ footer {
     if (!source) {
       return { state: state, summary: { ok: false, message: "Paste a sheet first." } };
     }
+    if (source.length > LIMITS.textBytes) {
+      return { state: state, summary: { ok: false, message: "That sheet is larger than 10 MB. Split it into smaller sheets." } };
+    }
     const delimiter = detectDelimiter(source);
     const table = parseDelimited(source, delimiter);
+    if (table.length > LIMITS.maxImportRows) {
+      return { state: state, summary: { ok: false, message: "That sheet has more than " + LIMITS.maxImportRows.toLocaleString("en-US") + " rows. Split it into smaller sheets." } };
+    }
     const header = findHeader(table);
     if (!header) {
       return {
@@ -1292,6 +1316,9 @@ footer {
     next.assets = Array.from(bucket.values()).sort(function (a, b) {
       return naturalCompare(a.assetName, b.assetName);
     });
+    if (next.assets.length > LIMITS.maxAssets || next.links.length > LIMITS.maxLinks || next.readings.length > LIMITS.maxReadings) {
+      return { state: state, summary: { ok: false, message: "That sheet would make the library larger than this app is built for. Nothing was added." } };
+    }
     const summary = {
       ok: true,
       sheet: kind,
@@ -1742,7 +1769,10 @@ footer {
 
   function csvField(value) {
     if (value === null || value === undefined) return "";
-    const text = String(value);
+    let text = String(value);
+    // Excel runs a cell that starts with = + - @ (or a tab / carriage return) as a formula.
+    // Imported names are untrusted, so text cells get a leading apostrophe. Real numbers pass through.
+    if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) text = "'" + text;
     if (/[",\r\n]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
     return text;
   }
@@ -1804,15 +1834,24 @@ footer {
   function applyReadingFile(state, raw, place) {
     let parsed = raw;
     if (typeof raw === "string") {
+      if (raw.length > LIMITS.jsonBytes) {
+        return { state: state, summary: { ok: false, message: "That file is larger than 25 MB. Export fewer readings at a time." } };
+      }
       try { parsed = JSON.parse(raw); }
       catch (error) {
         return { state: state, summary: { ok: false, message: "That file is not a reading file." } };
       }
     }
-    const packet = parsed && parsed.kind === "readings" ? parsed : (parsed && parsed.readings ? parsed : null);
-    const rows = packet ? packet.readings : (parsed && (parsed.cabinet || parsed.rpduName || parsed.amps) ? [parsed] : null);
-    if (!rows) {
+    if (!isRecord(parsed)) {
       return { state: state, summary: { ok: false, message: "That file is not a reading file." } };
+    }
+    const packet = parsed.kind === "readings" ? parsed : (parsed.readings ? parsed : null);
+    const rows = packet ? packet.readings : (parsed.cabinet || parsed.rpduName || parsed.amps ? [parsed] : null);
+    if (!Array.isArray(rows)) {
+      return { state: state, summary: { ok: false, message: "That file is not a reading file." } };
+    }
+    if (rows.length > LIMITS.maxReadings) {
+      return { state: state, summary: { ok: false, message: "That file has more than " + LIMITS.maxReadings.toLocaleString("en-US") + " readings. Nothing was added." } };
     }
     const filedSite = place && cleanName(place.site);
     const filedRoom = place && cleanName(place.room);
@@ -1827,30 +1866,34 @@ footer {
     let duplicates = 0;
     let incomplete = 0;
     rows.forEach(function (row) {
-      const site = cleanName(row.site) || filedSite || "";
-      const room = cleanName(row.room) || filedRoom || "";
-      const cabinet = cleanName(row.cabinet);
-      const rpduName = cleanName(row.rpduName);
+      if (!isRecord(row)) {
+        incomplete++;
+        return;
+      }
+      const site = cleanName(textOf(row.site)) || filedSite || "";
+      const room = cleanName(textOf(row.room)) || filedRoom || "";
+      const cabinet = cleanName(textOf(row.cabinet));
+      const rpduName = cleanName(textOf(row.rpduName));
       if (!site || !room || (!cabinet && !rpduName)) {
         incomplete++;
         return;
       }
       const volts = Number(row.volts) === 120 ? 120 : 208;
       const slots = [0, 0, 0];
-      if (row.breakers && row.breakers.length) {
+      if (Array.isArray(row.breakers) && row.breakers.length) {
         row.breakers.forEach(function (breaker) {
-          if (breaker.n >= 1 && breaker.n <= 3) slots[breaker.n - 1] = Number(breaker.amps) || 0;
+          if (isRecord(breaker) && breaker.n >= 1 && breaker.n <= 3) slots[breaker.n - 1] = ampValue(breaker.amps);
         });
       } else {
-        const values = row.amps || [];
-        for (let i = 0; i < 3 && i < values.length; i++) slots[i] = Number(values[i]) || 0;
+        const values = Array.isArray(row.amps) ? row.amps : [];
+        for (let i = 0; i < 3 && i < values.length; i++) slots[i] = ampValue(values[i]);
       }
       const found = computeBreakers(volts, slots, 1);
       if (!found.breakers.length) {
         incomplete++;
         return;
       }
-      const recordedAt = row.recordedAt || new Date().toISOString();
+      const recordedAt = isoOrNow(row.recordedAt);
       const reading = {
         id: makeId(),
         recordedAt: recordedAt,
@@ -1858,15 +1901,15 @@ footer {
         room: room,
         cabinet: cabinet,
         rpduName: rpduName,
-        pdu: cleanName(row.pdu),
-        circuits: cleanName(row.circuits),
+        pdu: cleanName(textOf(row.pdu)),
+        circuits: cleanName(textOf(row.circuits)),
         volts: volts,
         breakers: found.breakers,
         watts: found.watts,
         kilowatts: found.kilowatts,
         kva: found.kva,
-        notes: cleanName(row.notes),
-        photoDataUrl: typeof row.photoDataUrl === "string" ? row.photoDataUrl : "",
+        notes: cleanName(textOf(row.notes)),
+        photoDataUrl: safeImageUrl(row.photoDataUrl),
       };
       const signature = readingSignature(reading);
       if (seen.has(signature)) {
@@ -1881,6 +1924,9 @@ footer {
     });
     if (!added && !duplicates) {
       return { state: state, summary: { ok: false, added: 0, duplicates: 0, incomplete: incomplete, message: "No cabinet readings were in that file." } };
+    }
+    if (next.readings.length > LIMITS.maxReadings || next.assets.length > LIMITS.maxAssets) {
+      return { state: state, summary: { ok: false, added: 0, duplicates: 0, incomplete: incomplete, message: "That file would make the library larger than this app is built for. Nothing was added." } };
     }
     return {
       state: next,
@@ -1913,6 +1959,217 @@ footer {
       notes: "",
       updatedAt: new Date().toISOString(),
     });
+  }
+
+  // ---- Input validation for backups, stored state, and imported files ----
+  const SAFE_IMAGE = /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/=]+$/i;
+  const KINDS = ["rpdu", "pdu", "power", "device", "other"];
+  const SUPPLIES = ["dc", "single", "three"];
+
+  function isRecord(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function textOf(value) {
+    return typeof value === "string" || (typeof value === "number" && Number.isFinite(value)) ? String(value) : "";
+  }
+
+  function numberOrNull(value) {
+    return typeof value === "number" && Number.isFinite(value) && Math.abs(value) < 1e9 ? value : null;
+  }
+
+  function ampValue(value) {
+    if (typeof value !== "number" && typeof value !== "string") return 0;
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 && n <= 1000 ? n : 0;
+  }
+
+  function isoOrEmpty(value) {
+    return typeof value === "string" && value.length <= 40 && !Number.isNaN(Date.parse(value)) ? value : "";
+  }
+
+  function isoOrNow(value) {
+    return isoOrEmpty(value) || new Date().toISOString();
+  }
+
+  function safeImageUrl(url) {
+    return typeof url === "string" && url.length <= LIMITS.photoLength && SAFE_IMAGE.test(url) ? url : "";
+  }
+
+  function idOf(value) {
+    const id = cleanName(textOf(value)).slice(0, 64);
+    return id || makeId();
+  }
+
+  function sanitizeAsset(raw) {
+    if (!isRecord(raw)) return null;
+    const assetName = cleanName(textOf(raw.assetName));
+    if (!assetName) return null;
+    const assetType = cleanName(textOf(raw.assetType));
+    return {
+      id: idOf(raw.id),
+      assetName: assetName,
+      assetNumber: cleanName(textOf(raw.assetNumber)),
+      assetType: assetType,
+      materialName: cleanName(textOf(raw.materialName)),
+      operationalStatus: cleanName(textOf(raw.operationalStatus)),
+      room: cleanName(textOf(raw.room)),
+      cabinet: cleanName(textOf(raw.cabinet)),
+      site: cleanName(textOf(raw.site)),
+      kind: KINDS.indexOf(raw.kind) !== -1 ? raw.kind : kindFromType(assetType),
+      notes: cleanName(textOf(raw.notes)),
+      updatedAt: isoOrEmpty(raw.updatedAt),
+    };
+  }
+
+  function sanitizeLink(raw) {
+    if (!isRecord(raw)) return null;
+    const consumerName = cleanName(textOf(raw.consumerName));
+    const supplierName = cleanName(textOf(raw.supplierName));
+    if (!consumerName || !supplierName) return null;
+    return {
+      id: idOf(raw.id),
+      consumerName: consumerName,
+      consumerType: cleanName(textOf(raw.consumerType)),
+      supplierName: supplierName,
+      supplierType: cleanName(textOf(raw.supplierType)),
+      plugPosition: cleanName(textOf(raw.plugPosition)),
+      supplierOutlet: cleanName(textOf(raw.supplierOutlet)),
+      connectionName: cleanName(textOf(raw.connectionName)),
+      breaker: cleanName(textOf(raw.breaker)),
+      panel: cleanName(textOf(raw.panel)),
+      maxKva: numberOrNull(raw.maxKva),
+      maxKw: numberOrNull(raw.maxKw),
+    };
+  }
+
+  function sanitizeBreaker(raw) {
+    if (!isRecord(raw)) return null;
+    const n = Number(raw.n);
+    const amps = ampValue(raw.amps);
+    if (!Number.isInteger(n) || n < 1 || n > 3 || !amps) return null;
+    return {
+      n: n,
+      amps: amps,
+      watts: numberOrNull(raw.watts),
+      kilowatts: numberOrNull(raw.kilowatts),
+      kva: numberOrNull(raw.kva),
+      continuousWatts: numberOrNull(raw.continuousWatts),
+      continuousKilowatts: numberOrNull(raw.continuousKilowatts),
+      continuousKva: numberOrNull(raw.continuousKva),
+    };
+  }
+
+  function sanitizeReading(raw) {
+    if (!isRecord(raw)) return null;
+    const cabinet = cleanName(textOf(raw.cabinet));
+    const rpduName = cleanName(textOf(raw.rpduName));
+    if (!cabinet && !rpduName) return null;
+    const volts = numberOrNull(raw.volts);
+    const reading = {
+      id: idOf(raw.id),
+      recordedAt: isoOrEmpty(raw.recordedAt),
+      site: cleanName(textOf(raw.site)),
+      room: cleanName(textOf(raw.room)),
+      cabinet: cabinet,
+      rpduName: rpduName,
+      pdu: cleanName(textOf(raw.pdu)),
+      circuits: cleanName(textOf(raw.circuits)),
+      volts: volts !== null && volts > 0 && volts <= 1000 ? volts : 208,
+      watts: numberOrNull(raw.watts),
+      kilowatts: numberOrNull(raw.kilowatts),
+      kva: numberOrNull(raw.kva),
+      notes: cleanName(textOf(raw.notes)),
+      photoDataUrl: safeImageUrl(raw.photoDataUrl),
+    };
+    if (Array.isArray(raw.breakers)) {
+      reading.breakers = raw.breakers.map(sanitizeBreaker).filter(Boolean).slice(0, 3);
+    }
+    if (!reading.breakers || !reading.breakers.length) {
+      // Readings saved by older versions kept one amp value for the whole unit.
+      reading.breakers = [];
+      reading.amps = ampValue(raw.amps) || null;
+      reading.supply = SUPPLIES.indexOf(raw.supply) !== -1 ? raw.supply : "";
+      reading.powerFactor = numberOrNull(raw.powerFactor);
+    }
+    return reading;
+  }
+
+  function sanitizeRoom(raw) {
+    if (!isRecord(raw)) return null;
+    const name = cleanName(textOf(raw.name));
+    if (!name) return null;
+    return { name: name, imageDataUrl: safeImageUrl(raw.imageDataUrl) };
+  }
+
+  function sanitizeList(raw, cleaner, max, strict, label, problems) {
+    if (raw === undefined || raw === null) return { items: [], dropped: 0 };
+    if (!Array.isArray(raw)) {
+      problems.push(label + " must be a list.");
+      return { items: [], dropped: 0 };
+    }
+    if (raw.length > max) {
+      if (strict) {
+        problems.push("The file has more than " + max.toLocaleString("en-US") + " " + label + ".");
+        return { items: [], dropped: 0 };
+      }
+    }
+    const items = [];
+    let dropped = 0;
+    const slice = raw.length > max ? raw.slice(0, max) : raw;
+    slice.forEach(function (entry) {
+      const clean = cleaner(entry);
+      if (clean) items.push(clean);
+      else dropped++;
+    });
+    return { items: items, dropped: dropped + (raw.length - slice.length) };
+  }
+
+  // Rebuilds a library from untrusted JSON. Only known fields survive, every value is checked
+  // for type and length, and entries that cannot be used are dropped and counted.
+  function sanitizeState(raw, options) {
+    const strict = !!(options && options.strict);
+    const problems = [];
+    const state = emptyState();
+    let dropped = 0;
+    if (!isRecord(raw)) return { state: state, dropped: 0, problems: strict ? ["The file is not an rPDU Power library."] : [] };
+    const parts = [
+      ["assets", sanitizeAsset, LIMITS.maxAssets, "assets"],
+      ["links", sanitizeLink, LIMITS.maxLinks, "connections"],
+      ["readings", sanitizeReading, LIMITS.maxReadings, "readings"],
+      ["rooms", sanitizeRoom, LIMITS.maxRooms, "rooms"],
+    ];
+    parts.forEach(function (part) {
+      const result = sanitizeList(raw[part[0]], part[1], part[2], strict, part[3], problems);
+      state[part[0]] = result.items;
+      dropped += result.dropped;
+    });
+    return { state: state, dropped: dropped, problems: problems };
+  }
+
+  function parseBackup(text) {
+    const fail = function (message) { return { ok: false, message: message, state: null, dropped: 0 }; };
+    if (typeof text !== "string" || !text.trim()) return fail("That file is empty.");
+    if (text.length > LIMITS.jsonBytes) return fail("That backup is larger than 25 MB.");
+    let raw;
+    try { raw = JSON.parse(text); }
+    catch (error) { return fail("That file is not an rPDU Power backup."); }
+    if (!isRecord(raw)) return fail("That file is not an rPDU Power backup.");
+    const keys = ["assets", "links", "readings", "rooms"];
+    const present = keys.filter(function (key) { return raw[key] !== undefined; });
+    if (!present.length || present.some(function (key) { return !Array.isArray(raw[key]); })) {
+      return fail("That file is not an rPDU Power backup.");
+    }
+    const result = sanitizeState(raw, { strict: true });
+    if (result.problems.length) return fail(result.problems[0]);
+    const kept = result.state.assets.length + result.state.links.length + result.state.readings.length + result.state.rooms.length;
+    if (result.dropped > 0 && kept === 0) return fail("Nothing in that file could be used as library data.");
+    return {
+      ok: true,
+      state: result.state,
+      dropped: result.dropped,
+      message: "Backup restored." + (result.dropped ? " " + result.dropped + " incomplete entries were skipped." : ""),
+    };
   }
 
   function toCsv(rows) {
@@ -1984,6 +2241,11 @@ footer {
     ampSampleImage: ampSampleImage,
     readingFile: readingFile,
     applyReadingFile: applyReadingFile,
+    LIMITS: LIMITS,
+    safeImageUrl: safeImageUrl,
+    sanitizeState: sanitizeState,
+    parseBackup: parseBackup,
+    csvField: csvField,
     FIELD_VOLTS: FIELD_VOLTS,
     counts: counts,
     searchAssets: searchAssets,
@@ -2032,7 +2294,7 @@ footer {
   }
 
   function safeImage(url) {
-    return typeof url === "string" && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(url) ? url : "";
+    return E.safeImageUrl(url);
   }
 
   function numberOrNull(value) {
@@ -2080,13 +2342,7 @@ footer {
   }
 
   function hydrate(raw) {
-    const next = E.emptyState();
-    if (!raw || typeof raw !== "object") return next;
-    next.assets = Array.isArray(raw.assets) ? raw.assets : [];
-    next.links = Array.isArray(raw.links) ? raw.links : [];
-    next.readings = Array.isArray(raw.readings) ? raw.readings : [];
-    next.rooms = Array.isArray(raw.rooms) ? raw.rooms : [];
-    return next;
+    return E.sanitizeState(raw, { strict: false }).state;
   }
 
   function openDb() {
@@ -2190,13 +2446,13 @@ footer {
   }
 
   function optionList(id, values) {
-    return '<datalist id="' + id + '">' + values.map(function (name) {
+    return '<datalist id="' + esc(id) + '">' + values.map(function (name) {
       return '<option value="' + esc(name) + '">';
     }).join("") + "</datalist>";
   }
 
   function voltChip(value, current) {
-    return '<button type="button" class="chip" data-volt="' + value + '" aria-pressed="' + (String(current) === String(value) ? "true" : "false") + '">' + value + " V</button>";
+    return '<button type="button" class="chip" data-volt="' + Number(value) + '" aria-pressed="' + (String(current) === String(value) ? "true" : "false") + '">' + Number(value) + " V</button>";
   }
 
   function cabinetForm() {
@@ -2241,7 +2497,8 @@ footer {
   }
 
   function feedChip(feed, current) {
-    return '<button type="button" class="chip" data-feed="' + feed + '" aria-pressed="' + (feed === current ? "true" : "false") + '">rPDU ' + feed + "</button>";
+    const side = feed === "B" ? "B" : "A";
+    return '<button type="button" class="chip" data-feed="' + side + '" aria-pressed="' + (feed === current ? "true" : "false") + '">rPDU ' + side + "</button>";
   }
 
   function renderCabinet() {
@@ -2267,13 +2524,13 @@ footer {
             '<label class="field">rPDU breaker 1<input id="amp-1" inputmode="decimal" value="' + esc(form.amps[0] || "") + '"></label>' +
             '<label class="field">rPDU breaker 2<input id="amp-2" inputmode="decimal" value="' + esc(form.amps[1] || "") + '"></label>' +
             '<label class="field">rPDU breaker 3<input id="amp-3" inputmode="decimal" value="' + esc(form.amps[2] || "") + '"></label>' +
-            '<label class="field span-2">Note<textarea id="cabinet-note" style="min-height:72px">' + esc(form.note) + "</textarea></label>" +
+            '<label class="field span-2">Note<textarea id="cabinet-note" class="note-box">' + esc(form.note) + "</textarea></label>" +
           "</div>" +
           optionList("site-list", namesFor("site")) +
           optionList("room-list", E.choicesFor(state, "room", form.site, "")) +
           optionList("cabinet-list", E.choicesFor(state, "cabinet", form.site, form.room)) +
           optionList("pdu-list", namesFor("pdu")) +
-          '<div class="photo-box" style="margin-top:12px">' +
+          '<div class="photo-box photo-gap">' +
             '<strong>Breaker photo</strong>' +
             '<p class="meta">Take photo opens the camera and reads the breaker amps into the three boxes. Live scan does the same while the camera stays open. Check the numbers, then save.</p>' +
             '<video id="camera" class="viewfinder" autoplay playsinline muted hidden></video>' +
@@ -3000,7 +3257,7 @@ footer {
     list.innerHTML = tree.map(function (site) {
       return '<section class="group"><div class="group-title">' + esc(site.site) + "</div>" +
         site.rooms.map(function (room) {
-          return '<div class="meta" style="margin-top:10px">' + esc(room.room) + "</div>" +
+          return '<div class="meta room-title">' + esc(room.room) + "</div>" +
             room.cabinets.map(function (item) {
               const amps = (item.breakers || []).map(function (breaker) { return E.formatQty(breaker.amps, 2) + " A"; }).join(" · ");
               const scale = item.kilowatts === null || item.kilowatts === undefined ? null : E.thresholdFromKilowatts(item.kilowatts);
@@ -3009,7 +3266,7 @@ footer {
               const placeBits = [amps, item.volts ? item.volts + " V" : "", item.pdu || "", item.circuits || "", item.recordedAt ? when(item.recordedAt) : ""].filter(Boolean);
               const deleteLabel = pendingDeleteId === item.id ? "Confirm delete" : "Delete";
               return '<article class="item"><div class="library-row"><button type="button" class="item-toggle" data-action="open-cabinet" data-id="' + esc(item.id || "") + '" data-site="' + esc(item.site || site.site) + '" data-room="' + esc(item.room || room.room) + '" data-cabinet="' + esc(item.cabinet || "") + '" data-rpdu="' + esc(item.rpduName || "") + '">' +
-                '<span><span class="item-name">' + esc(item.label || item.cabinet) + '</span><span class="meta" style="display:block">' + esc(placeBits.join(" · ")) + "</span>" +
+                '<span><span class="item-name">' + esc(item.label || item.cabinet) + '</span><span class="meta block">' + esc(placeBits.join(" · ")) + "</span>" +
                 gauge +
                 "</span>" +
                 '<span class="metric"><strong>' + esc(kw) + '</strong><span class="meta">' + (scale ? "80% of " + E.formatQty(item.kilowatts, 3) + " kW at PF 1.0" : "") + "</span></span></button>" +
@@ -3029,7 +3286,7 @@ footer {
     const readings = state.readings.filter(function (reading) { return E.keyOf(reading.rpduName) === E.keyOf(asset.assetName); })
       .sort(function (a, b) { return a.recordedAt < b.recordedAt ? 1 : -1; });
     return '<article class="item"><button type="button" class="item-toggle" data-action="toggle" data-name="' + esc(asset.assetName) + '">' +
-      '<span><span class="item-name">' + esc(asset.assetName) + '</span><span class="meta" style="display:block">' + esc(place || "No cabinet or room PDU yet") + "</span></span>" +
+      '<span><span class="item-name">' + esc(asset.assetName) + '</span><span class="meta block">' + esc(place || "No cabinet or room PDU yet") + "</span></span>" +
       '<span class="metric"><strong>' + esc(latest) + "</strong><span class=\"meta\">" + esc(countLabel(row.deviceCount, "device")) + "</span></span></button>" +
       (open ? detailHtml(asset, row, readings) : "") +
       "</article>";
@@ -3049,7 +3306,7 @@ footer {
         readings.map(function (reading) {
           const photo = safeImage(reading.photoDataUrl);
           return "<tr><td>" + esc(when(reading.recordedAt)) + "</td><td>" + esc(reading.volts + " V, " + reading.amps + " A " + E.supplyLabel(reading.supply)) +
-            (photo ? '<br><img class="preview" alt="Breaker photo" src="' + photo + '">' : "") +
+            (photo ? '<br><img class="preview" alt="Breaker photo" src="' + esc(photo) + '">' : "") +
             "</td><td>" + E.formatQty(reading.kilowatts, 3) + "</td><td>" + (reading.kva === null ? "—" : E.formatQty(reading.kva, 3)) +
             '</td><td><button type="button" class="btn btn-ghost btn-small" data-action="delete-reading" data-id="' + esc(reading.id) + '">Delete</button></td></tr>';
         }).join("") + "</tbody></table></div>" : '<p class="meta">No breaker reading saved yet.</p>') +
@@ -3089,7 +3346,7 @@ footer {
         pdu: source.pdu || "",
         circuits: source.circuits || "",
       };
-      pendingPhoto = source.photoDataUrl || "";
+      pendingPhoto = safeImage(source.photoDataUrl);
       if ((location.hash || "").replace("#", "") === "cabinet") show("cabinet");
       else location.hash = "#cabinet";
       return;
@@ -3223,7 +3480,7 @@ footer {
       "<h2>" + esc(report.name) + "</h2>" +
       (upstream ? '<p class="meta">Upstream: ' + upstream + "</p>" : "") +
       (latest ? '<p class="meta">Latest breaker reading: ' + E.formatQty(latest.kilowatts, 3) + " kW · " + esc(latest.volts + " V, " + latest.amps + " A") + "</p>" : "") +
-      '<p><strong>' + report.devices.length + "</strong> devices on this path. <strong>" + report.singleCord + "</strong> have no other feed.</p>" +
+      '<p><strong>' + report.devices.length + "</strong> devices on this path. <strong>" + Number(report.singleCord) + "</strong> have no other feed.</p>" +
       '<div class="actions"><button type="button" class="btn btn-primary" data-action="download-impact">Download impact list</button>' +
       '<button type="button" class="btn btn-ghost" data-action="print-impact">Print list</button></div>' +
       equipment +
@@ -3260,7 +3517,7 @@ footer {
         optionList("import-site-list", namesFor("site")) +
         optionList("import-room-list", namesFor("room")) +
         '<p class="meta">Cabinet sheet columns: Cabinet, Breaker 1, Breaker 2, Breaker 3, Volts. Volts can be 120 or 208. For BDM, paste Asset to Asset, then Breaker to Asset.</p>' +
-        '<div class="stats"><span class="stat">' + counts.rpdu + ' rPDUs</span><span class="stat">' + counts.pdu + ' room PDUs</span><span class="stat">' + counts.device + ' devices</span><span class="stat">' + state.readings.length + " readings</span></div>" +
+        '<div class="stats"><span class="stat">' + Number(counts.rpdu) + ' rPDUs</span><span class="stat">' + Number(counts.pdu) + ' room PDUs</span><span class="stat">' + Number(counts.device) + ' devices</span><span class="stat">' + state.readings.length + " readings</span></div>" +
         '<div id="import-banner"></div>' +
         '<textarea id="sheet" placeholder="Paste the sheet here"></textarea>' +
         '<div class="actions"><button type="button" class="btn btn-primary" id="add-sheet">Add this sheet</button>' +
@@ -3268,47 +3525,26 @@ footer {
         '<label class="btn btn-ghost">Reading file<input id="reading-file" type="file" accept="application/json,.json" hidden></label></div>' +
         '<h2>Keep a copy</h2>' +
         '<p class="meta">The library stays in this browser. On a phone, download a reading file and email it to the work PC. Open rPDU Power v1.html there and import the file. A full backup is the whole library.</p>' +
+        '<p class="meta">Privacy: everything is stored in this browser on this device as plain, unencrypted data. Anyone who can open this browser profile can read it. Nothing is sent anywhere. Downloaded backups and reading files are plain text too, so keep them where your other work files live.</p>' +
         '<div class="actions"><button type="button" class="btn btn-ghost" id="backup">Download backup</button>' +
         '<button type="button" class="btn btn-ghost" id="download-all-readings">Download all readings</button>' +
         '<label class="btn btn-ghost">Restore backup<input id="restore" type="file" accept="application/json,.json" hidden></label>' +
-        '<button type="button" class="btn btn-danger" id="erase">' + (eraseArmed ? "Delete the library in this browser" : "Erase this browser's copy") + "</button></div>" +
-        (eraseArmed ? '<p class="meta">The Excel workbook and any emailed reading files are left as they are. This only clears the copy in this browser.</p>' : "") +
+        '<button type="button" class="btn btn-danger" id="erase">' + (eraseArmed ? "Confirm: forget all data" : "Forget all data in this browser") + "</button></div>" +
+        (eraseArmed ? '<p class="meta">This clears the library, the saved site, room, and voltage, and every stored photo from this browser. Backups and files you already downloaded are left as they are. Press the button again to confirm.</p>' : "") +
       "</section>";
     document.querySelector("#add-sheet").addEventListener("click", function () {
       takeSheet(document.querySelector("#sheet").value);
     });
     document.querySelector("#csv-file").addEventListener("change", function (event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function () { takeSheet(String(reader.result)); };
-      reader.readAsText(file);
+      readChosenFile(event, E.LIMITS.textBytes, "10 MB", takeSheet);
     });
     document.querySelector("#reading-file").addEventListener("change", function (event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function () { takeReadingFile(String(reader.result)); };
-      reader.readAsText(file);
+      readChosenFile(event, E.LIMITS.jsonBytes, "25 MB", takeReadingFile);
     });
     document.querySelector("#download-all-readings").addEventListener("click", function () {
       const packet = E.readingFile(state.readings);
       download("rpdu-power-readings.json", JSON.stringify(packet, null, 2), "application/json");
       document.querySelector("#import-banner").innerHTML = banner("ok", "Reading file downloaded. Email it, then import it on the work PC.");
-    });
-        '<label class="btn btn-ghost">Restore backup<input id="restore" type="file" accept="application/json,.json" hidden></label>' +
-        '<button type="button" class="btn btn-danger" id="erase">' + (eraseArmed ? "Delete the library in this browser" : "Erase this browser's copy") + "</button></div>" +
-        (eraseArmed ? '<p class="meta">The Excel workbook is left as it is. This only clears the copy in this browser.</p>' : "") +
-      "</section>";
-    document.querySelector("#add-sheet").addEventListener("click", function () {
-      takeSheet(document.querySelector("#sheet").value);
-    });
-    document.querySelector("#csv-file").addEventListener("change", function (event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function () { takeSheet(String(reader.result)); };
-      reader.readAsText(file);
     });
     document.querySelector("#backup").addEventListener("click", function () {
       download("rpdu-power-v1-backup.json", JSON.stringify({
@@ -3322,22 +3558,18 @@ footer {
       }, null, 2), "application/json");
     });
     document.querySelector("#restore").addEventListener("change", function (event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function () {
-        try {
-          const raw = JSON.parse(String(reader.result));
-          state = hydrate(raw);
-          eraseArmed = false;
-          persist();
-          renderImport();
-          document.querySelector("#import-banner").innerHTML = banner("ok", "Backup restored.");
-        } catch (error) {
-          document.querySelector("#import-banner").innerHTML = banner("bad", "That file is not an rPDU Power backup.");
+      readChosenFile(event, E.LIMITS.jsonBytes, "25 MB", function (text) {
+        const result = E.parseBackup(text);
+        if (!result.ok) {
+          document.querySelector("#import-banner").innerHTML = banner("bad", result.message);
+          return;
         }
-      };
-      reader.readAsText(file);
+        state = result.state;
+        eraseArmed = false;
+        persist();
+        renderImport();
+        document.querySelector("#import-banner").innerHTML = banner("ok", result.message);
+      });
     });
     document.querySelector("#erase").addEventListener("click", function () {
       if (!eraseArmed) {
@@ -3345,10 +3577,62 @@ footer {
         renderImport();
         return;
       }
-      state = E.emptyState();
-      eraseArmed = false;
-      persist();
+      forgetAll();
+    });
+  }
+
+  function readChosenFile(event, limit, limitText, handler) {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    if (!file) return;
+    input.value = "";
+    if (file.size > limit) {
+      document.querySelector("#import-banner").innerHTML = banner("bad", "That file is larger than " + limitText + ". Nothing was read.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = function () {
+      document.querySelector("#import-banner").innerHTML = banner("bad", "That file could not be read.");
+    };
+    reader.onload = function () { handler(String(reader.result)); };
+    reader.readAsText(file);
+  }
+
+  function clearStoredCopies() {
+    try { localStorage.removeItem("rpdu-power-v1"); } catch (ignored) { /* storage may be blocked */ }
+    try { localStorage.removeItem("rpdu-power-v1-defaults"); } catch (ignored) { /* storage may be blocked */ }
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").clear();
+        tx.oncomplete = function () { db.close(); resolve(); };
+        tx.onerror = function () { db.close(); reject(tx.error); };
+      });
+    });
+  }
+
+  function forgetAll() {
+    stopCamera();
+    state = E.emptyState();
+    eraseArmed = false;
+    cabinetDraft = null;
+    pendingPhoto = "";
+    ampsBeforeShot = null;
+    importPlace = { site: "", room: "" };
+    libraryQuery = "";
+    pendingDeleteId = "";
+    openName = "";
+    queuedPick = "";
+    persistChain = persistChain.then(clearStoredCopies, clearStoredCopies).then(function () {
+      setStatus("All data in this browser was erased");
+      renderStatus();
       renderImport();
+      const box = document.querySelector("#import-banner");
+      if (box) box.innerHTML = banner("ok", "All data in this browser was erased.");
+    }).catch(function () {
+      renderImport();
+      const box = document.querySelector("#import-banner");
+      if (box) box.innerHTML = banner("bad", "Some stored data could not be cleared. Close other tabs of this page and try again.");
     });
   }
 

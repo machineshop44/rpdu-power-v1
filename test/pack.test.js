@@ -15,3 +15,10 @@ test("downloads are labeled as sensitive site data", function () {
   assert.equal(calls.length, 4, "expected four download calls");
   for (const line of calls) assert.match(line, /-SENSITIVE\.(json|csv)"/, "download name not labeled: " + line.trim());
 });
+
+test("the app does not tell users to email downloaded site data", function () {
+  for (const file of ["../src/ui.js", "../index.html", "../rPDU Power v1.html"]) {
+    const text = fs.readFileSync(path.join(__dirname, file), "utf8");
+    assert.doesNotMatch(text, /e-?mail (it|that file|them|the file)/i, file);
+  }
+});

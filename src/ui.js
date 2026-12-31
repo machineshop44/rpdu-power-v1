@@ -1266,7 +1266,7 @@
         '<label class="btn btn-ghost">CSV file<input id="csv-file" type="file" accept=".csv,text/csv" hidden></label>' +
         '<label class="btn btn-ghost">Reading file<input id="reading-file" type="file" accept="application/json,.json" hidden></label></div>' +
         '<h2>Keep a copy</h2>' +
-        '<p class="meta">The library stays in this browser. On a phone, download a reading file and email it to the work PC. Open rPDU Power v1.html there and import the file. A full backup is the whole library.</p>' +
+        '<p class="meta">The library stays in this browser. On a phone, download a reading file (it contains sensitive site data) and send it to the work PC only through a work-approved channel. Open rPDU Power v1.html there and import the file. A full backup is the whole library.</p>' +
         '<p class="meta">Privacy: everything is stored in this browser on this device as plain, unencrypted data. Anyone who can open this browser profile can read it. Nothing is sent anywhere. Downloaded backups, reading files, and impact lists are plain text too and contain sensitive site data (site, room, cabinet, and power details). Their file names end in -SENSITIVE. Keep them where your other work files live and send them only through a work-approved channel.</p>' +
         '<div class="actions"><button type="button" class="btn btn-ghost" id="backup">Download backup</button>' +
         '<button type="button" class="btn btn-ghost" id="download-all-readings">Download all readings</button>' +

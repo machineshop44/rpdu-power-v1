@@ -23,3 +23,16 @@ Strengths: task-shaped tabs (Cabinet / Convert / Library / Import / Powerdown), 
 ### Keep or abandon? — Keep
 
 Alternatives are enterprise DCIM platforms — Nlyte itself, Sunbird dcTrack, Schneider EcoStruxure IT Advisor, Hyperview, NetBox (open source) — built for governed, multi-site, always-online asset/power management, priced per cabinet or by quote, and requiring deployment, accounts, and network access to the data. None of them is a zero-install, offline, single-file field tool that takes an Nlyte Power BDM export, walks a cabinet with a phone camera, converts breaker amps at PF 1.0 with the 80% scale, and produces a powerdown impact list on a work PC with no server. That offline field workflow is the product; a DCIM suite does not replace it, and if the employer later provides dcTrack/Nlyte access everywhere, this still covers the dead-zone/laptop-copy case. Verdict: **keep** — niche personal/work tool with no true duplicate. Narrow only if scope creeps toward asset management: keep it a findings/powerdown calculator fed by exports, not a second system of record.
+
+
+## 2026-12-31 safe-fix pass
+
+- DONE — `.gitignore` now ignores field data: `*.csv`, `*.xlsx`, `*.xls`, `*backup*.json`, `*reading*.json`, any `*SENSITIVE*` file, and a `data/` folder, so real exports, readings, and backups cannot be committed to this public repo by accident.
+- DONE — Packed-file drift check: `npm run check-pack` re-packs in memory and compares with `rPDU Power v1.html` without writing anything; it exits with an error and says "Run: npm run pack" when the packed copy is out of date. `npm test` runs the same check (`test/pack.test.js`). After editing anything in `src/` or `index.html`, run `npm run pack`, then `npm run check-pack`.
+- DONE — Sensitive labels: reading files, the all-readings file, the full backup, and the powerdown impact CSV now download with `-SENSITIVE` before the extension. The download messages and the privacy note on the Import tab say these files contain sensitive site data and should only be sent through a work-approved channel. No encryption was added.
+
+Still open from the 2026-12-30 audit (not part of this pass): optional passphrase-encrypted backups, and publishing a SHA-256 of the packed file for field copies.
+
+## Repo layout
+
+The default branch `main` is the single source of truth and holds the latest working build, including the packed `rPDU Power v1.html`. Fix work happens on a short-lived branch, is checked with `npm test`, `npm run check-pack`, and `node tools/lint-html.js`, and is merged back into `main` through a pull request.

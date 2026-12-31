@@ -1,3 +1,12 @@
 node_modules/
 *.log
 .DS_Store
+
+# Field data must never be committed: this repo is public.
+*.csv
+*.xlsx
+*.xls
+*backup*.json
+*reading*.json
+*SENSITIVE*
+data/

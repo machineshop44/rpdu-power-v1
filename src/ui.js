@@ -872,8 +872,8 @@
     }
     const packet = E.readingFile([draft]);
     const name = (draft.cabinet || draft.rpduName || "reading").replace(/[^\w.-]+/g, "-");
-    download(name + "-reading.json", JSON.stringify(packet, null, 2), "application/json");
-    if (box) box.innerHTML = banner("ok", "Reading file downloaded. Email that file to the work PC, then use Import there.");
+    download(name + "-reading-SENSITIVE.json", JSON.stringify(packet, null, 2), "application/json");
+    if (box) box.innerHTML = banner("ok", "Reading file downloaded. It contains sensitive site data, so send it only through a work-approved channel, then use Import on the work PC.");
   }
 
   function saveCabinet() {
@@ -1191,7 +1191,7 @@
       if (button.dataset.action === "download-impact") {
         const report = E.impact(state, pick.value);
         if (!report) return;
-        download("powerdown-" + report.name.replace(/[^\w.-]+/g, "_") + ".csv", E.impactCsv(report), "text/csv;charset=utf-8");
+        download("powerdown-" + report.name.replace(/[^\w.-]+/g, "_") + "-SENSITIVE.csv", E.impactCsv(report), "text/csv;charset=utf-8");
       } else if (button.dataset.action === "print-impact") window.print();
       else if (button.dataset.action === "open-feed") {
         pick.value = button.dataset.name;
@@ -1267,7 +1267,7 @@
         '<label class="btn btn-ghost">Reading file<input id="reading-file" type="file" accept="application/json,.json" hidden></label></div>' +
         '<h2>Keep a copy</h2>' +
         '<p class="meta">The library stays in this browser. On a phone, download a reading file and email it to the work PC. Open rPDU Power v1.html there and import the file. A full backup is the whole library.</p>' +
-        '<p class="meta">Privacy: everything is stored in this browser on this device as plain, unencrypted data. Anyone who can open this browser profile can read it. Nothing is sent anywhere. Downloaded backups and reading files are plain text too, so keep them where your other work files live.</p>' +
+        '<p class="meta">Privacy: everything is stored in this browser on this device as plain, unencrypted data. Anyone who can open this browser profile can read it. Nothing is sent anywhere. Downloaded backups, reading files, and impact lists are plain text too and contain sensitive site data (site, room, cabinet, and power details). Their file names end in -SENSITIVE. Keep them where your other work files live and send them only through a work-approved channel.</p>' +
         '<div class="actions"><button type="button" class="btn btn-ghost" id="backup">Download backup</button>' +
         '<button type="button" class="btn btn-ghost" id="download-all-readings">Download all readings</button>' +
         '<label class="btn btn-ghost">Restore backup<input id="restore" type="file" accept="application/json,.json" hidden></label>' +
@@ -1285,11 +1285,11 @@
     });
     document.querySelector("#download-all-readings").addEventListener("click", function () {
       const packet = E.readingFile(state.readings);
-      download("rpdu-power-readings.json", JSON.stringify(packet, null, 2), "application/json");
-      document.querySelector("#import-banner").innerHTML = banner("ok", "Reading file downloaded. Email it, then import it on the work PC.");
+      download("rpdu-power-readings-SENSITIVE.json", JSON.stringify(packet, null, 2), "application/json");
+      document.querySelector("#import-banner").innerHTML = banner("ok", "Reading file downloaded. It contains sensitive site data, so send it only through a work-approved channel, then import it on the work PC.");
     });
     document.querySelector("#backup").addEventListener("click", function () {
-      download("rpdu-power-v1-backup.json", JSON.stringify({
+      download("rpdu-power-v1-backup-SENSITIVE.json", JSON.stringify({
         app: version.DISPLAY_NAME,
         version: version.SEMVER,
         exportedAt: new Date().toISOString(),

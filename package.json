@@ -4,7 +4,8 @@
   "private": true,
   "description": "rPDU Power v1. Field power findings, cabinet and room-PDU library, and powerdown device lists from an Nlyte Power BDM export.",
   "scripts": {
-    "test": "node --test test/engine.test.js test/security.test.js",
-    "pack": "node tools/pack.mjs"
+    "test": "node --test test/engine.test.js test/security.test.js test/pack.test.js",
+    "pack": "node tools/pack.mjs",
+    "check-pack": "node tools/check-pack.mjs"
   }
 }

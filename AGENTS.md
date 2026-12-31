@@ -31,7 +31,26 @@ Alternatives are enterprise DCIM platforms — Nlyte itself, Sunbird dcTrack, Sc
 - DONE — Packed-file drift check: `npm run check-pack` re-packs in memory and compares with `rPDU Power v1.html` without writing anything; it exits with an error and says "Run: npm run pack" when the packed copy is out of date. `npm test` runs the same check (`test/pack.test.js`). After editing anything in `src/` or `index.html`, run `npm run pack`, then `npm run check-pack`.
 - DONE — Sensitive labels: reading files, the all-readings file, the full backup, and the powerdown impact CSV now download with `-SENSITIVE` before the extension. The download messages and the privacy note on the Import tab say these files contain sensitive site data and should only be sent through a work-approved channel. No encryption was added.
 
-Still open from the 2026-12-30 audit (not part of this pass): optional passphrase-encrypted backups, and publishing a SHA-256 of the packed file for field copies.
+See the complete "Still open" list in the 2026-12-31 follow-up pass below.
+
+## 2026-12-31 follow-up pass
+
+- DONE — The "Keep a copy" text on the Import tab no longer tells users to email a reading file to the work PC. It now says the file contains sensitive site data and should be sent only through a work-approved channel. The single-file HTML was re-packed, and a test checks that neither the source nor the packed file suggests emailing these files.
+
+### Still open (complete list as of 2026-12-31 follow-up)
+
+- STILL NEEDS WORK — The library stays unencrypted in the browser (`localStorage` and IndexedDB), and downloaded readings, backups, and impact lists are plain text. Files are now labeled as sensitive, but there is no optional passphrase-encrypted backup. Previously downloaded files and shared copies remain as they were; forgetting data in the browser does not remove them.
+- STILL NEEDS WORK — When a powerdown impact list is downloaded, and when a full backup is downloaded, the app does not show a separate confirmation message; only the file name and the Import tab privacy note indicate that the file is sensitive. Printed impact lists are not marked sensitive.
+- STILL NEEDS WORK — No update or integrity check for field copies: the app does not publish or display a SHA-256 of the packed file.
+- STILL NEEDS WORK — No CI workflow runs `npm test` or `npm run check-pack`, so an out-of-date packed file is only caught when someone runs them locally. `tools/check-pack.mjs` repeats the logic in `tools/pack.mjs`; changes to packing must update both.
+- STILL NEEDS WORK — Privacy ignore rules only apply to new files that match those patterns; any other kind of field-data file could still be added by hand.
+- STILL NEEDS WORK — UI markup is still mostly built as HTML strings (`innerHTML`), protected by escaping and `tools/lint-html.js`; there is no negative test for each allowlisted helper.
+- STILL NEEDS WORK — Large imports are parsed on the main thread without a "reading file…" indicator.
+- STILL NEEDS WORK — Photos can fill browser storage; there is no storage-usage display or extra downscaling for room drawings.
+- STILL NEEDS WORK — UI: the erase button still sits next to routine download buttons; banner messages lack `aria-live`; Library rows are dense on phones; photo OCR does not highlight which breaker boxes it filled; the focus color is still the same as the error color.
+- STILL NEEDS WORK — Headless browser screenshots taken during this work stayed on "Loading rPDU Power…" (the same happened with the previous build). The full UI was not visually verified here.
+- STILL NEEDS WORK — Older commits record a personal email address and a local author address as commit authors. Git history was not rewritten.
+- STILL NEEDS WORK — These changes are on the default branch, but no new version or GitHub release was published. Existing installed copies need to be updated from `main` and tried on the actual computer or phone.
 
 ## Repo layout
 
